@@ -28,6 +28,9 @@ class SentinelProduct:
     content_date_start: str
     content_date_end: str
     geo_footprint: dict[str, Any] | None
+    content_length_bytes: int | None
+    online: bool | None
+    checksums: list[dict[str, str]]
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -142,6 +145,30 @@ class ODataClient:
 
         content_date = raw.get("ContentDate") or {}
         footprint = raw.get("GeoFootprint")
+        raw_size = raw.get("ContentLength")
+        try:
+            content_length = int(raw_size) if raw_size is not None else None
+        except (TypeError, ValueError):
+            content_length = None
+
+        raw_online = raw.get("Online")
+        online = raw_online if isinstance(raw_online, bool) else None
+
+        checksums: list[dict[str, str]] = []
+        raw_checksums = raw.get("Checksum")
+        if isinstance(raw_checksums, list):
+            for item in raw_checksums:
+                if not isinstance(item, dict):
+                    continue
+                algorithm = str(item.get("Algorithm") or "").strip().upper()
+                value = str(item.get("Value") or "").strip().lower()
+                if algorithm and value:
+                    checksums.append({
+                        "algorithm": algorithm,
+                        "value": value,
+                        "checksum_date": str(item.get("ChecksumDate") or ""),
+                    })
+
         return SentinelProduct(
             product_id=product_id,
             name=name,
@@ -149,6 +176,9 @@ class ODataClient:
             content_date_start=str(content_date.get("Start") or ""),
             content_date_end=str(content_date.get("End") or ""),
             geo_footprint=footprint if isinstance(footprint, dict) else None,
+            content_length_bytes=content_length,
+            online=online,
+            checksums=checksums,
         )
 
     def _get_page(
@@ -213,7 +243,7 @@ class ODataClient:
             )
             params = {
                 "$filter": filter_text,
-                "$select": "Id,Name,S3Path,ContentDate,GeoFootprint",
+                "$select": "Id,Name,S3Path,ContentDate,GeoFootprint,ContentLength,Online,Checksum",
                 "$orderby": "ContentDate/Start asc",
                 "$top": str(page_size),
             }
