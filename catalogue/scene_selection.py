@@ -131,7 +131,7 @@ def analyze_search_products(
         })
         enriched_products.append(product)
 
-        if group_id is not None and not intersection.is_empty:
+        if group_id is not None:
             group_shapes[group_id].append(scene_projected)
 
     groups: list[dict[str, Any]] = []
