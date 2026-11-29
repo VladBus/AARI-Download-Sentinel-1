@@ -6,13 +6,14 @@ import argparse
 import json
 import logging
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import requests
 
 from catalogue.product_search import save_search_report, search_sentinel1
+from catalogue.scene_selection import analyze_search_products
 from config import load_settings
 from downloader.s3_client import CDSES3Client, S3ConnectionError
 from downloader.product_layout import build_product_folder_name, create_product_views
@@ -56,6 +57,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Найти продукты Sentinel-1 EW GRDM HH+HV через CDSE OData.",
     )
     actions.add_argument(
+        "--analyze-search-report",
+        action="store_true",
+        help="Оценить покрытие исходной территории СМП и сгруппировать сцены по Datatake ID.",
+    )
+    actions.add_argument(
         "--check-storage",
         action="store_true",
         help="Проверить создание каталога и доступ на запись, чтение и удаление.",
@@ -79,6 +85,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Размер страницы OData (по умолчанию 100).",
     )
     parser.add_argument("--search-output", type=Path, help="Путь для JSON-отчёта поиска.")
+    parser.add_argument(
+        "--selection-output",
+        type=Path,
+        help="Путь для JSON-отчёта пространственного ранжирования сцен.",
+    )
     parser.add_argument(
         "--search-report",
         type=Path,
@@ -202,6 +213,9 @@ def _run_search(args: argparse.Namespace, settings: Any) -> int:
             "name": product.name,
             "content_date_start": product.content_date_start,
             "s3_path": product.s3_path,
+            "content_length_bytes": product.content_length_bytes,
+            "online": product.online,
+            "checksums": product.checksums,
         }
         for product in result.products[:20]
     ]
@@ -224,6 +238,67 @@ def _run_search(args: argparse.Namespace, settings: Any) -> int:
     )
     return 0
 
+def _run_search_report_analysis(args: argparse.Namespace, settings: Any) -> int:
+    if args.search_report is None:
+        raise ValueError("--analyze-search-report требует --search-report.")
+
+    report_path = args.search_report.expanduser().resolve()
+    if not report_path.is_file():
+        raise FileNotFoundError(f"Не найден JSON-отчёт поиска: {report_path}")
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Некорректный JSON-отчёт: {exc}") from exc
+
+    products = report.get("products")
+    if not isinstance(products, list) or not products:
+        raise ValueError("В JSON-отчёте нет массива products или он пуст.")
+
+    source_geojson = args.geojson or settings.region_geojson
+    analysis = analyze_search_products(products, source_geojson)
+    report["selection_created_at_utc"] = datetime.now(timezone.utc).isoformat()
+    report["selection_analysis"] = analysis["selection_analysis"]
+    report["groups"] = analysis["groups"]
+    report["products"] = analysis["products"]
+
+    output_path = args.selection_output or report_path.with_name(
+        f"{report_path.stem}_selection{report_path.suffix}"
+    )
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    print(json.dumps({
+        "status": "SEARCH_REPORT_ANALYZED",
+        "products_total": analysis["selection_analysis"]["products_total"],
+        "products_with_footprint": analysis["selection_analysis"]["products_with_footprint"],
+        "datatake_groups_total": analysis["selection_analysis"]["datatake_groups_total"],
+        "aoi_area_km2": analysis["selection_analysis"]["aoi_area_km2"],
+        "selection_report": str(output_path),
+        "top_groups": [
+            {
+                "group_id": group["group_id"],
+                "scenes_count": group["scenes_count"],
+                "aoi_coverage_percent": group["aoi_coverage_percent"],
+            }
+            for group in analysis["groups"][:5]
+        ],
+        "top_scenes": [
+            {
+                "scene_rank": product["scene_rank"],
+                "name": product["name"],
+                "aoi_coverage_percent": product["aoi_coverage_percent"],
+                "datatake_group_id": product["datatake_group_id"],
+            }
+            for product in analysis["products"][:5]
+        ],
+        "automatic_filtering_applied": False,
+    }, ensure_ascii=False, indent=2))
+    return 0
+
+
 
 def _run_product_inventory(args: argparse.Namespace, settings: Any) -> int:
     if args.search_report is None:
@@ -240,6 +315,8 @@ def _run_product_inventory(args: argparse.Namespace, settings: Any) -> int:
                 "status": "PRODUCT_INVENTORY_READY",
                 "product_name": product_name,
                 "product_id": product.get("product_id"),
+                "catalogue_online": product.get("online"),
+                "catalogue_content_length_bytes": product.get("content_length_bytes"),
                 "endpoint": result.endpoint_url,
                 "bucket": result.bucket,
                 "product_prefix": result.product_prefix,
@@ -248,6 +325,12 @@ def _run_product_inventory(args: argparse.Namespace, settings: Any) -> int:
                 "total_size_mib": round(result.total_size_bytes / (1024**2), 2),
                 "total_size_gib": round(result.total_size_bytes / (1024**3), 3),
                 "sample_objects": result.sample_objects,
+                "catalogue_content_length_bytes": product.get("content_length_bytes"),
+                "catalogue_s3_inventory_delta_bytes": (
+                    int(product["content_length_bytes"]) - result.total_size_bytes
+                    if isinstance(product.get("content_length_bytes"), int)
+                    else None
+                ),
                 "downloaded_data": False,
             },
             ensure_ascii=False,
@@ -265,6 +348,16 @@ def _run_product_download(args: argparse.Namespace, settings: Any) -> int:
     if not product_name:
         raise ValueError("В выбранной записи JSON отсутствует имя продукта.")
 
+    if product.get("online") is False:
+        raise ValueError(
+            "CDSE пометил выбранный продукт как Online=false; загрузка остановлена."
+        )
+
+    catalogue_metadata = {
+        "content_length_bytes": product.get("content_length_bytes"),
+        "online": product.get("online"),
+        "checksums": product.get("checksums") or [],
+    }
     destination_dir = args.download_dir or settings.download_dir
     storage_check = check_storage_directory(destination_dir)
     folder_name = build_product_folder_name(product_name)
@@ -273,6 +366,7 @@ def _run_product_download(args: argparse.Namespace, settings: Any) -> int:
         product_name=product_name,
         destination_dir=destination_dir,
         folder_name=folder_name,
+        catalogue_metadata=catalogue_metadata,
     )
     product_views = create_product_views(
         result.safe_path, result.local_path, product_name
@@ -389,6 +483,9 @@ def main() -> int:
                 )
             )
             return 0 if has_objects else 4
+
+        if args.analyze_search_report:
+            return _run_search_report_analysis(args, settings)
 
         if args.plan_s3_download:
             return _run_product_inventory(args, settings)
