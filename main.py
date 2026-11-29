@@ -315,8 +315,6 @@ def _run_product_inventory(args: argparse.Namespace, settings: Any) -> int:
                 "status": "PRODUCT_INVENTORY_READY",
                 "product_name": product_name,
                 "product_id": product.get("product_id"),
-                "catalogue_online": product.get("online"),
-                "catalogue_content_length_bytes": product.get("content_length_bytes"),
                 "endpoint": result.endpoint_url,
                 "bucket": result.bucket,
                 "product_prefix": result.product_prefix,
@@ -325,6 +323,7 @@ def _run_product_inventory(args: argparse.Namespace, settings: Any) -> int:
                 "total_size_mib": round(result.total_size_bytes / (1024**2), 2),
                 "total_size_gib": round(result.total_size_bytes / (1024**3), 3),
                 "sample_objects": result.sample_objects,
+                "catalogue_online": product.get("online"),
                 "catalogue_content_length_bytes": product.get("content_length_bytes"),
                 "catalogue_s3_inventory_delta_bytes": (
                     int(product["content_length_bytes"]) - result.total_size_bytes
@@ -377,6 +376,8 @@ def _run_product_download(args: argparse.Namespace, settings: Any) -> int:
                 "status": "PRODUCT_DOWNLOADED",
                 "product_name": result.product_name,
                 "product_id": product.get("product_id"),
+                "catalogue_online": product.get("online"),
+                "catalogue_content_length_bytes": product.get("content_length_bytes"),
                 "endpoint": result.endpoint_url,
                 "bucket": result.bucket,
                 "product_prefix": result.product_prefix,
