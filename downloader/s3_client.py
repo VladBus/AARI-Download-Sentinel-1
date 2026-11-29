@@ -200,6 +200,7 @@ class CDSES3Client:
         product_name: str,
         destination_dir: str | Path,
         folder_name: str | None = None,
+        catalogue_metadata: dict[str, Any] | None = None,
     ) -> S3ProductDownloadResult:
         """Download one SAFE product using atomic per-file publication.
 
@@ -241,6 +242,10 @@ class CDSES3Client:
             else output_root / f"{product_name}.download_manifest.json"
         )
         total_size = sum(item.size_bytes for item in objects)
+        catalogue_record = dict(catalogue_metadata or {})
+        expected_content_length = catalogue_record.get("content_length_bytes")
+        if isinstance(expected_content_length, int) and not isinstance(expected_content_length, bool):
+            catalogue_record["s3_inventory_delta_bytes"] = expected_content_length - total_size
         downloaded_count = 0
         skipped_count = 0
         downloaded_size = 0
@@ -263,6 +268,7 @@ class CDSES3Client:
             "objects_total": len(objects),
             "total_size_bytes": total_size,
             "objects": object_states,
+            "catalogue_metadata": catalogue_record or None,
         }
         self._write_download_manifest(manifest_path, manifest)
 
