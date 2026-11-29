@@ -202,6 +202,13 @@ class S3ClientTests(unittest.TestCase):
                 "example.SAFE",
                 temp_dir,
                 folder_name="2026-11-24_030553-030653_EW_S1C_014EEB",
+                catalogue_metadata={
+                    "content_length_bytes": 16,
+                    "online": True,
+                    "checksums": [
+                        {"algorithm": "BLAKE3", "value": "abc123"}
+                    ],
+                },
             )
             product_root = Path(temp_dir) / "2026-11-24_030553-030653_EW_S1C_014EEB"
             self.assertEqual(
@@ -210,6 +217,17 @@ class S3ClientTests(unittest.TestCase):
             )
             self.assertEqual(result.local_path, str(product_root.resolve()))
             self.assertEqual(result.safe_path, str((product_root / "source.SAFE").resolve()))
+            manifest = json.loads(
+                (product_root / "download_manifest.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                manifest["catalogue_metadata"]["s3_inventory_delta_bytes"], 3
+            )
+            self.assertTrue(manifest["catalogue_metadata"]["online"])
+            self.assertEqual(
+                manifest["catalogue_metadata"]["checksums"][0]["algorithm"],
+                "BLAKE3",
+            )
 
     def test_download_skips_files_already_present_with_matching_size(self) -> None:
         prefix = "Sentinel-1/SAR/EW_GRDM_1S/2026/11/24/example.SAFE/"
