@@ -106,6 +106,42 @@ class SceneSelectionTests(unittest.TestCase):
         self.assertGreater(scene["aoi_coverage_percent"], 0)
         self.assertAlmostEqual(scene["scene_within_aoi_percent"], 100.0, places=2)
 
+    def test_cdse_dateline_split_multipolygon_keeps_both_halves(self) -> None:
+        dateline_region = Path(self.temp_dir.name) / "SMP_dateline.geojson"
+        dateline_region.write_text(json.dumps({
+            "type": "FeatureCollection",
+            "features": [{
+                "type": "Feature",
+                "properties": {},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[170, 70], [-170, 70], [-170, 75], [170, 75], [170, 70]]],
+                },
+            }],
+        }), encoding="utf-8")
+
+        # This is the split-MultiPolygon structure returned by CDSE for a
+        # single scene crossing the antimeridian.
+        split_footprint = {
+            "type": "MultiPolygon",
+            "coordinates": [
+                [[
+                    [175, 71], [180, 71], [180, 74], [175, 74], [175, 71]
+                ]],
+                [[
+                    [-180, 71], [-175, 71], [-175, 74], [-180, 74], [-180, 71]
+                ]],
+            ],
+        }
+        result = analyze_search_products([{
+            "name": "S1C_EW_GRDM_1SDH_20261124T030553_20261124T030653_010473_014EEB_635F.SAFE",
+            "geo_footprint": split_footprint,
+        }], dateline_region)
+
+        scene = result["products"][0]
+        self.assertGreater(scene["intersection_area_km2"], 0)
+        self.assertAlmostEqual(scene["scene_within_aoi_percent"], 100.0, places=2)
+
     def test_missing_footprint_is_reported_without_dropping_product(self) -> None:
         result = analyze_search_products(
             [{"name": "unknown.SAFE", "geo_footprint": None}],
