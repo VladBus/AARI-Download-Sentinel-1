@@ -45,6 +45,15 @@ class ODataClientTests(unittest.TestCase):
                         "Start": "2026-11-17T00:00:00.000Z",
                         "End": "2026-11-17T00:01:00.000Z",
                     },
+                    "ContentLength": 425875372,
+                    "Online": True,
+                    "Checksum": [
+                        {
+                            "Algorithm": "BLAKE3",
+                            "Value": "69089c171b15a3f2887d5ff7af59d15619bcce76948c1786f3b755b7da5d2f44",
+                            "ChecksumDate": "2026-11-24T04:57:47.238208Z",
+                        }
+                    ],
                 }
             ],
             "@odata.nextLink": "https://catalogue.test/odata/v1/Products?$skip=1",
@@ -77,6 +86,16 @@ class ODataClientTests(unittest.TestCase):
         self.assertEqual(result.count, 2)
         self.assertEqual(result.pages_requested, 2)
         self.assertFalse(result.limit_reached)
+        first_product = result.products[0]
+        self.assertEqual(first_product.content_length_bytes, 425875372)
+        self.assertTrue(first_product.online)
+        self.assertEqual(first_product.checksums[0]["algorithm"], "BLAKE3")
+        self.assertEqual(
+            first_product.checksums[0]["value"],
+            "69089c171b15a3f2887d5ff7af59d15619bcce76948c1786f3b755b7da5d2f44",
+        )
+        first_params = client._get_page.call_args_list[0].args[1]
+        self.assertIn("ContentLength,Online,Checksum", first_params["$select"])
 
 
 if __name__ == "__main__":
