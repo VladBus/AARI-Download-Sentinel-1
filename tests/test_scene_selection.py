@@ -65,6 +65,20 @@ class SceneSelectionTests(unittest.TestCase):
             places=3,
         )
 
+    def test_scene_outside_aoi_has_zero_group_coverage_not_missing(self) -> None:
+        product = {
+            "name": "S1C_EW_GRDM_1SDH_20261124T030553_20261124T030653_010473_014EEB_635F.SAFE",
+            "geo_footprint": {
+                "type": "Polygon",
+                "coordinates": [[[50, 70], [60, 70], [60, 75], [50, 75], [50, 70]]],
+            },
+        }
+        result = analyze_search_products([product], self.region_path)
+        group = result["groups"][0]
+        self.assertEqual(group["aoi_coverage_percent"], 0.0)
+        self.assertEqual(group["scene_within_aoi_percent"], 0.0)
+        self.assertEqual(result["products"][0]["aoi_coverage_percent"], 0.0)
+
     def test_antimeridian_footprint_is_scored_against_unwrapped_smp(self) -> None:
         dateline_region = Path(self.temp_dir.name) / "SMP_dateline.geojson"
         dateline_region.write_text(json.dumps({
