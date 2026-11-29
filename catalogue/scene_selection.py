@@ -106,11 +106,19 @@ def analyze_search_products(
                 f"Не удалось разобрать GeoFootprint продукта {product_name!r}: {exc}"
             ) from exc
 
-        longitude_shift = 360.0 * round(
-            (source_center_lon - scene_geographic.centroid.x) / 360.0
-        )
-        if longitude_shift:
-            scene_geographic = translate(scene_geographic, xoff=longitude_shift)
+        # CDSE may split a dateline-crossing footprint into separate polygons
+        # at +180 and -180 degrees. Align each polygon independently with the
+        # longitude branch used by the source SMP geometry.
+        aligned_parts = []
+        for part in scene_geographic.geoms:
+            representative_longitude = part.representative_point().x
+            longitude_shift = 360.0 * round(
+                (source_center_lon - representative_longitude) / 360.0
+            )
+            aligned_parts.append(
+                translate(part, xoff=longitude_shift) if longitude_shift else part
+            )
+        scene_geographic = unary_union(aligned_parts)
 
         scene_projected = _project_area(scene_geographic, transformer)
         scene_area_m2 = float(scene_projected.area)
