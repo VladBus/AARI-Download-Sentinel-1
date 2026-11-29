@@ -165,6 +165,11 @@ def _split_at_antimeridian(geometry: BaseGeometry) -> MultiPolygon:
     return MultiPolygon(final_parts)
 
 
+def unwrap_polygonal_geometry(geometry: BaseGeometry) -> MultiPolygon:
+    """Return polygon parts with antimeridian-crossing rings unwrapped."""
+    return _unwrap_geometry(geometry)
+
+
 def load_source_geometry(path: str | Path) -> MultiPolygon:
     """Load GeoJSON Feature, FeatureCollection or geometry and unwrap its polygons."""
     source_path = Path(path)
